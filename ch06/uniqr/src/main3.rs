@@ -1,0 +1,52 @@
+use anyhow::{anyhow, Result};
+use clap::Parser;
+use std::{
+    fs::File,
+    io::{self, BufRead, BufReader},
+};
+
+#[derive(Debug, Parser)]
+#[command(author, version, about)]
+/// `uniq`의 러스트 버전
+struct Args {
+    /// 입력 파일
+    #[arg(value_name = "IN_FILE", default_value = "-")]
+    in_file: String,
+
+    /// 출력 파일
+    #[arg(value_name = "OUT_FILE")]
+    out_file: Option<String>,
+
+    /// 횟수를 보여준다.
+    #[arg(short, long)]
+    count: bool,
+}
+
+fn main() {
+    if let Err(e) = run(Args::parse()) {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}
+
+fn run(args: Args) -> Result<()> {
+    let mut file = open(&args.in_file)
+        .map_err(|e| anyhow!("{}: {e}", args.in_file))?;
+    let mut line = String::new();
+    loop {
+        let bytes = file.read_line(&mut line)?;
+        if bytes == 0 {
+            break;
+        }
+        print!("{line}");
+        line.clear();
+    }
+    Ok(())
+}
+
+fn open(filename: &str) -> Result<Box<dyn BufRead>> {
+    match filename {
+        "-" => Ok(Box::new(BufReader::new(io::stdin()))),
+        _ => Ok(Box::new(BufReader::new(File::open(filename)?))),
+    }
+}
