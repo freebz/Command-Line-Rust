@@ -1,0 +1,136 @@
+use crate::TakeValue::*;
+use anyhow::{anyhow, bail, Result};
+use clap::Parser;
+use regex::Regex;
+
+#[derive(Debug, Parser)]
+#[command(author, version, about)]
+/// `tail`의 러스트 버전
+struct Args {
+    /// 입력 파일(들)
+    #[arg(required = true)]
+    files: Vec<String>,
+
+    /// 줄 수
+    #[arg(value_name = "LINES", short('n'), long, default_value = "10")]
+    lines: String,
+
+    /// 바이트 수
+    #[arg(value_name = "BYTES", short('c'), long, conflicts_with("lines"))]
+    bytes: Option<String>,
+
+    /// 헤더 숨김
+    #[arg(short, long)]
+    quiet: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum TakeValue {
+    PlusZero,
+    TakeNum(i64),
+}
+
+fn main() {
+    if let Err(e) = run(Args::parse()) {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}
+
+fn run(args: Args) -> Result<()> {
+    let lines = parse_num(args.lines)
+        .map_err(|e| anyhow!("illegal line count -- {e}"))?;
+    
+    let bytes = args
+        .bytes
+        .map(parse_num)
+        .transpose()
+        .map_err(|e| anyhow!("illegal byte count -- {e}"))?;
+
+    println!("lines = {lines:?}");
+    println!("bytes = {bytes:?}");
+    Ok(())
+}
+
+fn parse_num(val: String) -> Result<TakeValue> {
+    let num_re = Regex::new(r"^([+-])?(\d+)$").unwrap();
+
+    match num_re.captures(&val) {
+        Some(caps) => {
+            let sign = caps.get(1).map_or("-", |m| m.as_str());
+            let signed_num =
+                format!("{sign}{}", caps.get(2).unwrap().as_str());
+            
+            if let Ok(num) = signed_num.parse() {
+                if sign == "+" && num == 0 {
+                    Ok(PlusZero)
+                } else {
+                    Ok(TakeNum(num))
+                }
+            } else {
+                bail!(val)
+            }
+        }
+        _ => bail!(val)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_num, TakeValue::*};
+
+    #[test]
+    fn test_parse_num() {
+        // 모든 정수는 음수로 해석되어야 한다.
+        let res = parse_num("3".to_string());
+        assert!(res.is_ok());
+        assert_eq!(res.unwrap(), TakeNum(-3));
+
+        // 앞에 "+"를 붙이면 양수가 되어야 한다.
+        let res = parse_num("+3".to_string());
+        assert!(res.is_ok());
+        assert_eq!(res.unwrap(), TakeNum(3));
+
+        // 명시적으로 "-"를 붙인 값은 음수가 되어야 한다.
+        let res = parse_num("-3".to_string());
+        assert!(res.is_ok());
+        assert_eq!(res.unwrap(), TakeNum(-3));
+
+        // 0은 0이다.
+        let res = parse_num("0".to_string());
+        assert!(res.is_ok());
+        assert_eq!(res.unwrap(), TakeNum(0));
+
+        // +0은 특별하다.
+        let res = parse_num("+0".to_string());
+        assert!(res.is_ok());
+        assert_eq!(res.unwrap(), PlusZero);
+
+        // 경계 테스트.
+        let res = parse_num(i64::MAX.to_string());
+        assert!(res.is_ok());
+        assert_eq!(res.unwrap(), TakeNum(i64::MIN + 1));
+
+        let res = parse_num((i64::MIN + 1).to_string());
+        assert!(res.is_ok());
+        assert_eq!(res.unwrap(), TakeNum(i64::MIN + 1));
+
+        let res = parse_num(format!("+{}", i64::MAX));
+        assert!(res.is_ok());
+        assert_eq!(res.unwrap(), TakeNum(i64::MAX));
+
+        let res = parse_num(i64::MIN.to_string());
+        assert!(res.is_ok());
+        assert_eq!(res.unwrap(), TakeNum(i64::MIN));
+
+        // 부동소수점 값은 유효하지 않다.
+        let res = parse_num("3.14".to_string());
+        assert!(res.is_err());
+        assert_eq!(res.unwrap_err().to_string(), "3.14");
+
+        // 정수가 아닌 문자열은 모두 유효하지 않다.
+        let res = parse_num("foo".to_string());
+        assert!(res.is_err());
+        assert_eq!(res.unwrap_err().to_string(), "foo");
+    }
+}
