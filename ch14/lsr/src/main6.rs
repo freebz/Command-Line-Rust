@@ -1,0 +1,184 @@
+use anyhow::Result;
+use clap::Parser;
+use std::{fs, path::PathBuf};
+use tabular::{Row, Table};
+
+#[derive(Debug, Parser)]
+#[command(author, version, about)]
+/// `ls`의 러스트 버전
+pub struct Args {
+    /// 파일이나 디렉터리, 혹은 둘 모두
+    #[arg(default_value = ".")]
+    paths: Vec<String>,
+
+    /// 긴 목록
+    #[arg(short, long)]
+    long: bool,
+
+    /// 모든 파일을 표시한다.
+    #[arg(short('a'), long("all"))]
+    show_hidden: bool,
+}
+
+fn main() {
+    if let Err(e) = run(Args::parse()) {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}
+
+fn run(args: Args) -> Result<()> {
+    let paths = find_files(&args.paths, args.show_hidden)?;
+    for path in paths {
+        println!("{}", path.display());
+    }
+    Ok(())
+}
+
+fn find_files(paths: &[String], show_hidden: bool) -> Result<Vec<PathBuf>> {
+    let mut results = vec![];
+    for name in paths {
+        match fs::metadata(name) {
+            Err(e) => eprintln!("{name}: {e}"),
+            Ok(meta) => {
+                if meta.is_dir() {
+                    for entry in fs::read_dir(name)? {
+                        let entry = entry?;
+                        let path = entry.path();
+                        let is_hidden =
+                            path.file_name().map_or(false, |file_name| {
+                                file_name.to_string_lossy().starts_with('.')
+                            });
+                        if !is_hidden || show_hidden {
+                            results.push(entry.path());
+                        }
+                    }
+                } else {
+                    results.push(PathBuf::from(name));
+                }
+            }
+        }
+    }
+    Ok(results)
+}
+
+fn format_output(paths: &[PathBuf]) -> Result<String> {
+    //         1   2     3     4     5     6     7     8
+    let fmt = "{:<}{:<}  {:>}  {:<}  {:<}  {:>}  {:<}  {:<}";
+    let mut table = Table::new(fmt);
+
+    for path in paths {
+        table.add_row(
+            Row::new()
+                .with_cell("")  // 1 "d" 또는 "-"
+                .with_cell("")  // 2 권한
+                .with_cell("")  // 3 링크 수
+                .with_cell("")  // 4 사용자 이름
+                .with_cell("")  // 5 그룹 이름
+                .with_cell("")  // 6 크기
+                .with_cell("")  // 7 수정
+                .with_cell("")  // 8 경로
+        );
+    }
+
+    Ok(format!("{table}"))
+}
+
+#[cfg(test)]
+mod test {
+    use super::find_files;
+
+    #[test]
+    fn test_find_files() {
+        // 디렉터리에 있는 숨겨지지 않는 모든 항목을 찾는다.
+        let res = find_files(&["tests/inputs".to_string()], false);
+        assert!(res.is_ok());
+        let mut filenames: Vec<_> = res
+            .unwrap()
+            .iter()
+            .map(|entry| entry.display().to_string())
+            .collect();
+        filenames.sort();
+        assert_eq!(
+            filenames,
+            [
+                "tests/inputs/bustle.txt",
+                "tests/inputs/dir",
+                "tests/inputs/empty.txt",
+                "tests/inputs/fox.txt",
+            ]
+        );
+
+        // 디렉터리에 있는 모든 항목을 찾는다.
+        let res = find_files(&["tests/inputs".to_string()], true);
+        assert!(res.is_ok());
+        let mut filenames: Vec<_> = res
+            .unwrap()
+            .iter()
+            .map(|entry| entry.display().to_string())
+            .collect();
+        filenames.sort();
+        assert_eq!(
+            filenames,
+            [
+                "tests/inputs/.hidden",
+                "tests/inputs/bustle.txt",
+                "tests/inputs/dir",
+                "tests/inputs/empty.txt",
+                "tests/inputs/fox.txt",
+            ]
+        );
+
+        // 숨겨진 파일도 찾을 수 있어야 한다.
+        let res = find_files(&["tests/inputs/.hidden".to_string()], false);
+        assert!(res.is_ok());
+        let filenames: Vec<_> = res
+            .unwrap()
+            .iter()
+            .map(|entry| entry.display().to_string())
+            .collect();
+        assert_eq!(filenames, ["tests/inputs/.hidden"]);
+
+        // 여러 개의 경로 인수를 테스트한다.
+        let res = find_files(
+            &[
+                "tests/inputs/bustle.txt".to_string(),
+                "tests/inputs/dir".to_string(),
+            ],
+            false,
+        );
+        assert!(res.is_ok());
+        let mut filenames: Vec<_> = res
+            .unwrap()
+            .iter()
+            .map(|entry| entry.display().to_string())
+            .collect();
+        filenames.sort();
+        assert_eq!(
+            filenames,
+            ["tests/inputs/bustle.txt", "tests/inputs/dir/spiders.txt"]
+        );
+    }
+
+    #[test]
+    fn test_find_files_hidden() {
+        let res = find_files(&["tests/inputs".to_string()], true);
+        assert!(res.is_ok());
+        let mut filenames: Vec<_> = res
+            .unwrap()
+            .iter()
+            .map(|entry| entry.display().to_string())
+            .collect();
+        filenames.sort();
+        assert_eq!(
+            filenames,
+            [
+                "tests/inputs/.hidden",
+                "tests/inputs/bustle.txt",
+                "tests/inputs/dir",
+                "tests/inputs/empty.txt",
+                "tests/inputs/fox.txt",
+            ]
+        );
+    }
+}
